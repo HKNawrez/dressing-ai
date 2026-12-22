@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dressing AI — test regroupement</title>
+<style>
+body{font:16px system-ui;margin:0;background:#f5f7f4;color:#203a32;padding:18px}
+main{max-width:900px;margin:auto}button,input{font:inherit;padding:10px;border-radius:10px}
+button{border:0;background:#2d6a50;color:white;margin:5px}
+#status{padding:12px;background:#e7f1e9;border-radius:10px;margin:12px 0}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}
+.card{background:white;padding:8px;border-radius:12px}
+img{width:100%;height:160px;object-fit:contain;background:#eee;border-radius:8px}
+select{width:100%;padding:8px;margin-top:8px}
+small{color:#667}
+</style></head>
+<body><main>
+<h1>Dressing AI — test du regroupement</h1>
+<p>Ajoute les photos des articles. Le modèle visuel fonctionne dans le navigateur. Au premier lancement, son poids est téléchargé depuis Hugging Face.</p>
+<input id="files" type="file" accept="image/*" multiple>
+<p><button id="run">Analyser et proposer les groupes</button></p>
+<div id="status">En attente des photos.</div>
+<label>Seuil de similarité : <strong id="val">0,88</strong></label>
+<input id="threshold" type="range" min="0.70" max="0.98" step="0.01" value="0.88" style="width:100%">
+<div id="grid"></div>
+<p><button id="export">Exporter le résultat JSON</button></p>
+<p><small>Prototype expérimental : les groupes proposés doivent être vérifiés. Aucune photo n'est envoyée à une API applicative; le navigateur télécharge seulement le modèle. Le seuil ne garantit pas une identification d'article parfaite.</small></p>
+</main>
+<script type="module">
+import {loadEngine,embedImage,clusterEmbeddings} from './grouping-engine.js';
+const $=id=>document.getElementById(id);
+let files=[],items=[],groups=[];
+$('files').addEventListener('change',e=>{files=[...e.target.files].slice(0,100);$('status').textContent=files.length+' photo(s) chargée(s).';});
+$('threshold').addEventListener('input',e=>{$('val').textContent=Number(e.target.value).toFixed(2).replace('.',',');if(items.length)render(clusterEmbeddings(items,Number(e.target.value)));});
+$('run').onclick=async()=>{
+ if(!files.length){$('status').textContent='Ajoute d’abord des photos.';return;}
+ $('run').disabled=true;
+ try{
+  $('status').textContent='Chargement du modèle visuel… (premier lancement potentiellement long)';
+  const model=await loadEngine(p=>{if(p?.status==='progress')$('status').textContent='Téléchargement du modèle : '+Math.round(p.progress||0)+' %';});
+  items=[];
+  for(let i=0;i<files.length;i++){
+   $('status').textContent=`Analyse de la photo ${i+1}/${files.length}…`;
+   const embedding=await embedImage(files[i],model);
+   items.push({id:i,name:files[i].name,embedding});
+  }
+  render(clusterEmbeddings(items,Number($('threshold').value)));
+  $('status').textContent='Analyse terminée : '+groups.length+' groupe(s) proposés. Vérifie et corrige les groupes si nécessaire.';
+ }catch(err){$('status').textContent='Erreur : '+err.message+' — essaie Safari récent et une connexion Wi-Fi.';console.error(err);}
+ finally{$('run').disabled=false;}
+};
+function render(next){
+ groups=next;
+ $('grid').innerHTML='';
+ const count=groups.length;
+ groups.forEach((g,gi)=>g.forEach(item=>{
+  const card=document.createElement('div');card.className='card';
+  const url=URL.createObjectURL(files[item.id]);
+  card.innerHTML=`<img alt=""><p>${item.name}</p><label>Groupe</label><select></select>`;
+  card.querySelector('img').src=url;
+  const sel=card.querySelector('select');
+  for(let n=0;n<count;n++){const op=document.createElement('option');op.value=n;op.textContent='Groupe '+(n+1);op.selected=n===gi;sel.append(op);}
+  sel.onchange=()=>{const target=Number(sel.value);if(target===gi)return;const found=groups[gi].find(x=>x.id===item.id);groups[gi]=groups[gi].filter(x=>x.id!==item.id);groups[target].push(found);groups=groups.filter(x=>x.length);render(groups);};
+  $('grid').append(card);
+ }));
+}
+$('export').onclick=()=>{
+ const data=groups.map((g,i)=>({group:i+1,photos:g.map(x=>x.name)}));
+ const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='dressing-ai-groupes.json';a.click();URL.revokeObjectURL(a.href);
+};
+</script></body></html>
